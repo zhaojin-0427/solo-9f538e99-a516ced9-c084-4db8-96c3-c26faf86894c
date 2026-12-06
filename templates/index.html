@@ -1,0 +1,193 @@
+{% extends "base.html" %}
+{% block title %}新建放行行程 · 滩涂观测队{% endblock %}
+{% block content %}
+<section class="hero">
+  <h1>滩涂观测队放行计算</h1>
+  <p class="lead">
+    路线固定为 <b>岸边</b> → <b>高地</b> → <b>观察点</b>。领队填写每段潮窗与去返耗时、
+    观察点固定停留；确认出发后，系统逐段校验“同一次过段必须完整落在同一潮窗内”，
+    并推算余程能否安排可行的返岸。只在岸边、高地等潮，观察点不等待。
+  </p>
+  <div class="rule-chips">
+    <span class="chip">整数分钟 / 同一天</span>
+    <span class="chip">段1：岸边↔高地（潮窗 W1）</span>
+    <span class="chip">段2：高地↔观察点（潮窗 W2）</span>
+    <span class="chip">实到时刻驱动重算</span>
+    <span class="chip">到达幂等只记一笔</span>
+  </div>
+</section>
+
+<div class="grid-two">
+  <section class="card" id="create">
+    <h2>1. 填写行程参数</h2>
+    <form method="post" action="{{ url_for('create_trip_page') }}" class="param-form" novalidate>
+      <div class="field">
+        <label for="team_name">队伍名称（可选）</label>
+        <input id="team_name" name="team_name" type="text" maxlength="60"
+               value="{{ form_values.get('team_name') if form_values else '滩涂观测一队' }}"
+               placeholder="滩涂观测一队">
+      </div>
+
+      <fieldset class="param-group">
+        <legend>第1段 · 岸边 ↔ 高地（同一潮窗 W1 同时约束去程与返程）</legend>
+        <div class="field-row">
+          {% for key in ['w1s','w1e'] %}
+          <div class="field">
+            <label for="{{ key }}">{{ param_labels[key] }}</label>
+            <div class="minute-input-wrap">
+              <input id="{{ key }}" name="{{ key }}" type="number" min="0" max="1440" step="1"
+                     required inputmode="numeric" class="minute-input" data-hm
+                     value="{{ (form_values.get(key) if form_values else defaults[key]) }}">
+              <span class="hm-hint" data-hm-for="{{ key }}"></span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="field-row">
+          {% for key in ['g1','r1'] %}
+          <div class="field">
+            <label for="{{ key }}">{{ param_labels[key] }}</label>
+            <div class="minute-input-wrap">
+              <input id="{{ key }}" name="{{ key }}" type="number" min="1" max="600" step="1"
+                     required inputmode="numeric" class="minute-input" data-hm
+                     value="{{ (form_values.get(key) if form_values else defaults[key]) }}">
+              <span class="hm-hint" data-hm-for="{{ key }}"></span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <fieldset class="param-group">
+        <legend>第2段 · 高地 ↔ 观察点（同一潮窗 W2 同时约束去程与返程）</legend>
+        <div class="field-row">
+          {% for key in ['w2s','w2e'] %}
+          <div class="field">
+            <label for="{{ key }}">{{ param_labels[key] }}</label>
+            <div class="minute-input-wrap">
+              <input id="{{ key }}" name="{{ key }}" type="number" min="0" max="1440" step="1"
+                     required inputmode="numeric" class="minute-input" data-hm
+                     value="{{ (form_values.get(key) if form_values else defaults[key]) }}">
+              <span class="hm-hint" data-hm-for="{{ key }}"></span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+        <div class="field-row">
+          {% for key in ['g2','r2'] %}
+          <div class="field">
+            <label for="{{ key }}">{{ param_labels[key] }}</label>
+            <div class="minute-input-wrap">
+              <input id="{{ key }}" name="{{ key }}" type="number" min="1" max="600" step="1"
+                     required inputmode="numeric" class="minute-input" data-hm
+                     value="{{ (form_values.get(key) if form_values else defaults[key]) }}">
+              <span class="hm-hint" data-hm-for="{{ key }}"></span>
+            </div>
+          </div>
+          {% endfor %}
+        </div>
+      </fieldset>
+
+      <fieldset class="param-group">
+        <legend>观察点</legend>
+        <div class="field-row">
+          <div class="field">
+            <label for="stay">观察点固定停留时长（分钟）</label>
+            <div class="minute-input-wrap">
+              <input id="stay" name="stay" type="number" min="0" max="600" step="1"
+                     required inputmode="numeric" class="minute-input" data-hm
+                     value="{{ (form_values.get('stay') if form_values else defaults.stay) }}">
+              <span class="hm-hint" data-hm-for="stay"></span>
+            </div>
+          </div>
+        </div>
+      </fieldset>
+
+      <details class="optional-box">
+        <summary>可选：预览锚点 / 创建时直接确认第1段出发</summary>
+        <div class="field-row">
+          <div class="field">
+            <label for="shore_ready">队伍抵达岸边的分钟（仅用于预览，留空按 W1 开始）</label>
+            <div class="minute-input-wrap">
+              <input id="shore_ready" name="shore_ready" type="number" min="0" max="1440" step="1"
+                     inputmode="numeric" class="minute-input" data-hm
+                     value="{{ form_values.get('shore_ready') if form_values else '' }}"
+                     placeholder="如 350">
+              <span class="hm-hint" data-hm-for="shore_ready"></span>
+            </div>
+          </div>
+          <div class="field">
+            <label for="depart_minute">第1段实际出发分钟（填写即视同“确认出发”）</label>
+            <div class="minute-input-wrap">
+              <input id="depart_minute" name="depart_minute" type="number" min="0" max="1440" step="1"
+                     inputmode="numeric" class="minute-input" data-hm
+                     value="{{ form_values.get('depart_minute') if form_values else '' }}"
+                     placeholder="留空则创建后在行程页确认">
+              <span class="hm-hint" data-hm-for="depart_minute"></span>
+            </div>
+          </div>
+        </div>
+      </details>
+
+      <button type="submit" class="btn btn-primary btn-block">创建行程并生成放行计划</button>
+      <p class="form-note">创建后可在行程页逐段登记出发 / 实到，或随时更正潮窗重算。</p>
+    </form>
+  </section>
+
+  <aside class="side-col">
+    <section class="card demo-card">
+      <h2>2. 快速演示（队已过第一段栈道）</h2>
+      <p class="muted">直接生成“人在高地”的现场行程，覆盖可行、需折返、无法赶回三种判定。</p>
+      {% for key, scen in scenarios.items() %}
+      <form method="post" action="{{ url_for('create_demo_page') }}" class="demo-form">
+        <input type="hidden" name="scenario" value="{{ key }}">
+        <button type="submit" class="btn btn-demo btn-{{ key }}">
+          <strong>{{ scen.title }}</strong>
+          <small>{{ scen.desc }}</small>
+        </button>
+      </form>
+      {% endfor %}
+    </section>
+
+    <section class="card help-card">
+      <h2>判定规则</h2>
+      <ol class="rule-list">
+        <li>每次过段的 <code>[出发, 到达]</code> 必须被对应潮窗 <code>[开始, 结束]</code> 完整包含。</li>
+        <li>在岸边、高地可等潮：建议出发 = max(就绪时刻, 潮窗开始)。</li>
+        <li>观察点只计固定停留，停留结束即返程出发，不在该处等潮。</li>
+        <li>任一段走不通即标红卡点；高地续观路线不通时，另给可行折返时刻。</li>
+        <li>潮窗更正后，未出发路段建议立即作废重算；已出发/到达记录保留。</li>
+        <li>同一过段的到达重复提交只保留第一笔。</li>
+      </ol>
+    </section>
+  </aside>
+</div>
+
+<section class="card" id="trips">
+  <h2>已保存行程（SQLite）</h2>
+  {% if trips %}
+  <div class="table-wrap">
+    <table class="data-table trips-table">
+      <thead>
+        <tr><th>#</th><th>队伍</th><th>创建时间</th><th>当前判定</th><th>预计/实际回岸</th><th>报到进度</th><th></th></tr>
+      </thead>
+      <tbody>
+        {% for item in trips %}
+        <tr>
+          <td>#{{ item.trip.id }}</td>
+          <td>{{ item.trip.team_name }}</td>
+          <td class="nowrap">{{ item.trip.created_at }}</td>
+          <td><span class="badge verdict-{{ item.verdict }}">{{ item.banner_title }}</span></td>
+          <td class="nowrap">{{ item.return_shore.minute | hm if item.return_shore else '—' }}</td>
+          <td>{{ item.arrived_count }}/{{ item.crossing_count }} 段到达</td>
+          <td><a class="btn btn-small" href="{{ url_for('trip_detail', trip_id=item.trip.id) }}">进入放行页 →</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <p class="empty">还没有行程。填写左侧参数创建第一个放行单，或点击上方演示情景。</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,302 @@
+{% extends "base.html" %}
+{% block title %}行程 #{{ trip.id }} · {{ trip.team_name }} · 滩涂观测队{% endblock %}
+{% block content %}
+<div class="trip-head">
+  <div>
+    <p class="breadcrumb"><a href="{{ url_for('index') }}">← 全部行程</a></p>
+    <h1>放行单 #{{ trip.id }} · {{ trip.team_name }}</h1>
+    <p class="muted">
+      创建于 {{ trip.created_at }} ｜ 参数版本 v{{ trip.params_rev }} ｜
+      <a href="/api/trips/{{ trip.id }}" target="_blank" rel="noopener">行程 JSON</a> ｜
+      <a href="/api/trips/{{ trip.id }}/schedule" target="_blank" rel="noopener">时刻表 JSON</a>
+    </p>
+  </div>
+  <a class="btn btn-outline" href="{{ url_for('index') }}#create">+ 新建行程</a>
+</div>
+
+{# ============================ 放行结论 ============================ #}
+<section class="banner banner-{{ schedule.banner.kind }}" id="verdict" role="status">
+  <div class="banner-icon">
+    {% if schedule.banner.kind == 'success' %}✓{% elif schedule.banner.kind == 'danger' %}✕{% elif schedule.banner.kind == 'warning' %}!{% else %}i{% endif %}
+  </div>
+  <div class="banner-body">
+    <h2>{{ schedule.banner.title }}</h2>
+    <p>{{ schedule.banner.body }}</p>
+    <div class="metric-row">
+      <div class="metric">
+        <span class="metric-label">预计/实际回岸</span>
+        <strong class="metric-value">
+          {{ schedule.return_shore.minute | hm if schedule.return_shore else '待定' }}
+          <small>（{{ '实际' if schedule.return_shore and schedule.return_shore.kind == 'actual' else '推算' }}）</small>
+        </strong>
+      </div>
+      <div class="metric">
+        <span class="metric-label">高地决策锚点</span>
+        <strong class="metric-value">
+          {{ schedule.b_time | hm if schedule.b_time is not none else '尚未到高地' }}
+          <small>（{{ '实到' if schedule.b_source == 'actual_arrival' else ('按出发推算' if schedule.b_source == 'predicted_from_departure' else '—') }}）</small>
+        </strong>
+      </div>
+      <div class="metric">
+        <span class="metric-label">当前判定</span>
+        <strong class="metric-value">{{ schedule.verdict }}</strong>
+      </div>
+    </div>
+  </div>
+</section>
+
+{% if schedule.warnings %}
+<section class="warning-list">
+  {% for w in schedule.warnings %}<div class="flash flash-warning">⚠ {{ w }}</div>{% endfor %}
+</section>
+{% endif %}
+
+<div class="layout-main-side">
+  <div class="main-col">
+    {# ============================ 时刻表 ============================ #}
+    <section class="card" id="schedule">
+      <div class="card-head">
+        <h2>各段出发 / 到达时刻</h2>
+        <span class="muted small">时刻为当天分钟；<span class="tag tag-actual">实际</span> 来自报到，其余为按规则推算的建议</span>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table schedule-table">
+          <thead>
+            <tr>
+              <th>#</th><th>路段</th><th>潮窗</th><th>耗时</th>
+              <th>出发时刻</th><th>到达时刻</th><th>等潮</th><th>状态 / 校验</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for s in schedule.steps %}
+            <tr class="row-{{ s.state }}{% if schedule.blocked and s.key == schedule.blocked.key %} row-blocked-hl{% endif %}">
+              <td class="seq">{{ s.seq }}</td>
+              <td>
+                <strong>{{ s.title }}</strong>
+                <div class="muted small">{{ s.origin }} → {{ s.destination }}</div>
+              </td>
+              <td class="nowrap">{{ s.window_start | hm }}–{{ s.window_end | hm }}</td>
+              <td class="nowrap">{{ s.duration }} 分</td>
+              <td class="time-cell">
+                <span class="time-main">{{ s.dep | hm }}</span>
+                <span class="time-kind kind-{{ s.dep_kind or 'none' }}">
+                  {% if s.dep_kind == 'actual' %}实际出发{% elif s.dep_kind == 'suggested' %}建议出发{% elif s.dep_kind == 'derived' %}按实到反推{% else %}—{% endif %}
+                </span>
+              </td>
+              <td class="time-cell">
+                <span class="time-main">{{ s.arr | hm }}</span>
+                <span class="time-kind kind-{{ s.arr_kind or 'none' }}">
+                  {% if s.arr_kind == 'actual' %}实到{% elif s.arr_kind == 'predicted' and s.state == 'departed' %}预计到达{% elif s.arr_kind == 'predicted' %}建议到达{% else %}—{% endif %}
+                </span>
+              </td>
+              <td class="nowrap">{% if s.wait_min and s.wait_min > 0 %}{{ s.wait_min }} 分{% else %}—{% endif %}</td>
+              <td class="state-cell">
+                <span class="badge state-{{ s.state }}">
+                  {% if s.state == 'suggested' %}建议可行{% elif s.state == 'departed' %}已出发·待报到到达
+                  {% elif s.state == 'arrived' %}已到达记账{% elif s.state == 'blocked' %}无法放行{% elif s.state == 'locked' %}待上游{% endif %}
+                </span>
+                {% if s.issue %}<div class="issue-text">{{ s.issue }}</div>{% endif %}
+              </td>
+            </tr>
+            {% if s.key == 'l2out' %}
+            <tr class="stay-row">
+              <td></td>
+              <td colspan="6" class="stay-cell">
+                <span class="stay-dot">●</span> 观察点固定停留 <b>{{ trip.stay_c }}</b> 分钟
+                （到达观察点后计时；此处不等待潮窗，停留结束即走第2段返程）
+              </td>
+              <td></td>
+            </tr>
+            {% endif %}
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <p class="form-note">
+        校验口径：同一次过段的出发与到达必须都落在该段同一个潮窗内；
+        在岸边、高地允许等到潮窗开始；观察点只执行固定停留。
+      </p>
+    </section>
+
+    {# ============================ 现场报到 ============================ #}
+    <section class="card" id="reports">
+      <div class="card-head">
+        <h2>现场报到（按实际时刻重算）</h2>
+        <span class="muted small">先确认出发，再报到到达；到达重复提交只记第一笔</span>
+      </div>
+      <div class="report-grid">
+        {% for s in schedule.steps %}
+        <article class="report-card report-{{ s.state }}">
+          <header class="report-head">
+            <h3>{{ s.seq }}. {{ s.title }}</h3>
+            <span class="badge state-{{ s.state }}">
+              {% if s.state == 'suggested' %}未出发·有建议{% elif s.state == 'departed' %}已出发{% elif s.state == 'arrived' %}已到达{% elif s.state == 'blocked' %}建议受阻{% elif s.state == 'locked' %}待上游{% endif %}
+            </span>
+          </header>
+          <p class="report-plan">
+            推算窗口内时刻：<b>{{ s.dep | hm }}</b> 出发 → <b>{{ s.arr | hm }}</b> 到达
+            ｜潮窗 {{ s.window_start | hm }}–{{ s.window_end | hm }}
+            {% if s.wait_min and s.wait_min > 0 %}｜起点等潮 {{ s.wait_min }} 分{% endif %}
+          </p>
+
+          {% if s.state == 'arrived' %}
+          <div class="recorded-box">
+            <p>✓ 已记账：
+              {% if s.actual_dep is not none %}实际出发 <b>{{ s.actual_dep | hm }}</b>
+              {% else %}出发未单独登记（按耗时反推 <b>{{ s.dep | hm }}</b>）{% endif %}，
+              实到 <b>{{ s.actual_arr | hm }}</b>。
+            </p>
+            <p class="muted small">同一次过段的到达只记一笔；如需更正请通过“潮窗更正”调整参数后由后续路段重算。</p>
+          </div>
+          {% else %}
+          <div class="report-forms">
+            <form method="post" action="{{ url_for('depart_page', trip_id=trip.id, key=s.key) }}" class="inline-form">
+              <label for="dep-{{ s.key }}">实际出发分钟</label>
+              <div class="inline-input">
+                <input id="dep-{{ s.key }}" name="minute" type="number" min="0" max="1440" step="1"
+                       required inputmode="numeric" class="minute-input" data-hm
+                       value="{{ s.actual_dep if s.actual_dep is not none else (s.dep if s.dep is not none else '') }}">
+                <span class="hm-hint" data-hm-for="dep-{{ s.key }}"></span>
+              </div>
+              <button type="submit" class="btn btn-small btn-primary">记录出发</button>
+            </form>
+            <form method="post" action="{{ url_for('arrive_page', trip_id=trip.id, key=s.key) }}" class="inline-form">
+              <label for="arr-{{ s.key }}">实际到达分钟</label>
+              <div class="inline-input">
+                <input id="arr-{{ s.key }}" name="minute" type="number" min="0" max="1440" step="1"
+                       required inputmode="numeric" class="minute-input" data-hm
+                       value="{{ s.actual_arr if s.actual_arr is not none else (s.arr if s.arr is not none else '') }}">
+                <span class="hm-hint" data-hm-for="arr-{{ s.key }}"></span>
+              </div>
+              <button type="submit" class="btn btn-small btn-success">报到到达</button>
+            </form>
+          </div>
+          {% if s.issue %}<p class="issue-text">{{ s.issue }}</p>{% endif %}
+          {% endif %}
+        </article>
+        {% endfor %}
+      </div>
+    </section>
+  </div>
+
+  {# ============================ 侧栏：折返 + 更正 + 记录 ============================ #}
+  <aside class="side-col">
+    {% if schedule.turnback and not schedule.complete %}
+    <section class="card turnback-card turnback-{{ 'ok' if schedule.turnback.feasible else 'bad' }}" id="turnback">
+      <h2>高地折返方案</h2>
+      <p class="muted small">
+        锚点：队伍到达高地 <b>{{ schedule.turnback.ready_minute | hm }}</b>
+        （{{ '实到时刻' if schedule.b_source == 'actual_arrival' else '按第一段出发+耗时推算' }}）。
+        放弃观察点续观，直接走第1段返程回岸：
+      </p>
+      <ul class="turnback-times">
+        <li><span>可行折返出发（最早）</span><strong>{{ schedule.turnback.dep_minute | hm }}</strong></li>
+        <li><span>预计回到岸边</span><strong>{{ schedule.turnback.arr_minute | hm }}</strong></li>
+        <li><span>本潮窗最晚折返出发</span><strong>{{ schedule.turnback.latest_dep_minute | hm }}</strong></li>
+        <li><span>高地等潮</span><strong>{{ schedule.turnback.wait_minutes }} 分钟</strong></li>
+      </ul>
+      {% if schedule.turnback.feasible and schedule.by_key.l2out.actual_dep is none %}
+      <form method="post" action="{{ url_for('depart_page', trip_id=trip.id, key='l1back') }}" class="turnback-action">
+        <input type="hidden" name="minute" value="{{ schedule.turnback.dep_minute }}">
+        <button type="submit" class="btn btn-warning btn-block">
+          按 {{ schedule.turnback.dep_minute | hm }} 登记第1段返程出发
+        </button>
+      </form>
+      <p class="form-note">登记后仍需在回到岸边时提交“段1返程 · 报到到达”。</p>
+      {% elif schedule.turnback.feasible %}
+      <p class="form-note">第2段已登记出发，折返决策窗口已过；如需提前返岸，请按下方时刻表中“段1返程”的建议时刻在现场报到。</p>
+      {% else %}
+      <div class="turnback-fail">
+        ✕ {{ schedule.turnback.reason }}
+        <p class="muted small">该方案已不可行，页面主横幅会指出卡死的具体路段；请联系岸上协调或等待下一潮窗。</p>
+      </div>
+      {% endif %}
+    </section>
+    {% endif %}
+
+    <section class="card" id="params">
+      <h2>潮窗 / 参数更正</h2>
+      {% if param_errors %}
+      <div class="flash flash-error">更正未保存：{{ param_errors | join('；') }}</div>
+      {% endif %}
+      {% set pv = param_form if param_form is not none else trip %}
+      <form method="post" action="{{ url_for('correct_parameters_page', trip_id=trip.id) }}" class="param-form param-form-compact">
+        <div class="field-row">
+          <div class="field">
+            <label for="p-w1s">W1 开始</label>
+            <input id="p-w1s" name="w1s" type="number" min="0" max="1440" required class="minute-input" data-hm value="{{ pv.get('w1s') }}">
+            <span class="hm-hint" data-hm-for="p-w1s"></span>
+          </div>
+          <div class="field">
+            <label for="p-w1e">W1 结束</label>
+            <input id="p-w1e" name="w1e" type="number" min="0" max="1440" required class="minute-input" data-hm value="{{ pv.get('w1e') }}">
+            <span class="hm-hint" data-hm-for="p-w1e"></span>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="p-g1">段1去程分</label>
+            <input id="p-g1" name="g1" type="number" min="1" max="600" required class="minute-input" data-hm value="{{ pv.get('g1') }}">
+            <span class="hm-hint" data-hm-for="p-g1"></span>
+          </div>
+          <div class="field">
+            <label for="p-r1">段1返程分</label>
+            <input id="p-r1" name="r1" type="number" min="1" max="600" required class="minute-input" data-hm value="{{ pv.get('r1') }}">
+            <span class="hm-hint" data-hm-for="p-r1"></span>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="p-w2s">W2 开始</label>
+            <input id="p-w2s" name="w2s" type="number" min="0" max="1440" required class="minute-input" data-hm value="{{ pv.get('w2s') }}">
+            <span class="hm-hint" data-hm-for="p-w2s"></span>
+          </div>
+          <div class="field">
+            <label for="p-w2e">W2 结束</label>
+            <input id="p-w2e" name="w2e" type="number" min="0" max="1440" required class="minute-input" data-hm value="{{ pv.get('w2e') }}">
+            <span class="hm-hint" data-hm-for="p-w2e"></span>
+          </div>
+        </div>
+        <div class="field-row">
+          <div class="field">
+            <label for="p-g2">段2去程分</label>
+            <input id="p-g2" name="g2" type="number" min="1" max="600" required class="minute-input" data-hm value="{{ pv.get('g2') }}">
+            <span class="hm-hint" data-hm-for="p-g2"></span>
+          </div>
+          <div class="field">
+            <label for="p-r2">段2返程分</label>
+            <input id="p-r2" name="r2" type="number" min="1" max="600" required class="minute-input" data-hm value="{{ pv.get('r2') }}">
+            <span class="hm-hint" data-hm-for="p-r2"></span>
+          </div>
+        </div>
+        <div class="field">
+          <label for="p-stay">观察点固定停留（分）</label>
+          <input id="p-stay" name="stay" type="number" min="0" max="600" required class="minute-input" data-hm value="{{ param_form.get('stay') if param_form is not none else trip.stay_c }}">
+          <span class="hm-hint" data-hm-for="p-stay"></span>
+        </div>
+        <button type="submit" class="btn btn-primary btn-block">保存更正并重新计算</button>
+        <p class="form-note">
+          保存即作废所有<b>尚未出发</b>路段的旧建议；已出发/已到达的路段与实到时刻保留，
+          后续排程按实到时刻 + 新潮窗重算。
+        </p>
+      </form>
+    </section>
+
+    <section class="card" id="events">
+      <h2>操作记录</h2>
+      {% if events %}
+      <ol class="event-log">
+        {% for e in events %}
+        <li class="event-kind-{{ e.kind }}">
+          <div class="event-at">{{ e.at }} · <span class="event-kind">{{ e.kind }}</span></div>
+          <div class="event-msg">{{ e.message }}</div>
+        </li>
+        {% endfor %}
+      </ol>
+      {% else %}
+      <p class="empty">暂无记录。</p>
+      {% endif %}
+    </section>
+  </aside>
+</div>
+{% endblock %}

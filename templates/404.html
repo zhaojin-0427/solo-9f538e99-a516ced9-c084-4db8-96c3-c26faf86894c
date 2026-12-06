@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}未找到 · 滩涂观测队{% endblock %}
+{% block content %}
+<section class="card error-page">
+  <h1>404 · 行程或页面不存在</h1>
+  <p class="muted">可能行程编号有误，或该数据已被清理。</p>
+  <p><a class="btn btn-primary" href="{{ url_for('index') }}">返回放行页首页</a></p>
+</section>
+{% endblock %}

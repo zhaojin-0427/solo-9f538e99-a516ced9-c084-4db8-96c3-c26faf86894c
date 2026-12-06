@@ -1,0 +1,2 @@
+# SQLite 数据目录（docker-compose 将 ./data 挂载到容器 /app/data）。
+# 数据库文件本身不入库，仅保留目录占位。
